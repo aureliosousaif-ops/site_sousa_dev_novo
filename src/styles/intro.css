@@ -1,0 +1,488 @@
+/* ==========================================================================
+   Cinematic intro
+   ========================================================================== */
+
+.intro {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: none;
+  overflow: hidden;
+  background: #05070d;
+  color: var(--ice);
+  isolation: isolate;
+}
+
+html.intro-pending .intro {
+  display: block;
+}
+
+html.intro-pending body {
+  overflow: hidden;
+}
+
+html.intro-pending .hero__line-inner,
+html.intro-pending .hero__eyebrow,
+html.intro-pending .hero__text,
+html.intro-pending .hero__actions,
+html.intro-pending .hero__meta,
+html.intro-pending .hero__scroll {
+  animation-play-state: paused;
+}
+
+.intro__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.intro__vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 46%, transparent 38%, rgba(2, 4, 9, 0.55) 100%),
+    linear-gradient(180deg, rgba(2, 4, 9, 0.55), transparent 18%, transparent 82%, rgba(2, 4, 9, 0.72));
+}
+
+.intro__grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+.intro__flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 46%, rgba(206, 246, 255, 0.95), rgba(0, 217, 255, 0.35) 32%, transparent 68%);
+}
+
+.intro.is-flash .intro__flash {
+  animation: intro-flash 1.4s var(--ease-out) both;
+}
+
+/* Brand reveal -------------------------------------------------------------- */
+
+.intro__brand {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(22px, 4vh, 44px);
+  padding: 10vh 6vw 12vh;
+  pointer-events: none;
+  text-align: center;
+}
+
+.intro__crest-wrap {
+  position: relative;
+  width: min(72vw, 620px, 78vh);
+  opacity: 0;
+  transform: translateY(6px);
+  filter: drop-shadow(0 0 26px rgba(0, 107, 255, 0.18)) blur(10px);
+  transition:
+    opacity 1s var(--ease-out),
+    transform 1.2s var(--ease-out),
+    filter 1.2s var(--ease-out);
+}
+
+.intro.is-brand .intro__crest-wrap {
+  opacity: 1;
+  transform: translateY(0);
+  filter:
+    drop-shadow(0 0 30px rgba(0, 107, 255, 0.34))
+    drop-shadow(0 0 74px rgba(0, 217, 255, 0.22))
+    blur(0);
+}
+
+.intro__crest-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -22% -14%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 107, 255, 0.36), rgba(0, 217, 255, 0.1) 42%, transparent 70%);
+  opacity: 0;
+  transition: opacity 1.4s ease 0.2s;
+  filter: blur(18px);
+}
+
+.intro.is-brand .intro__crest-wrap::before {
+  opacity: 1;
+}
+
+.intro__crest {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.intro__sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.06) 43%,
+    rgba(230, 250, 255, 0.85) 50%,
+    rgba(0, 217, 255, 0.5) 55%,
+    transparent 66%
+  );
+  background-size: 260% 100%;
+  background-position: 160% 0;
+  -webkit-mask-image: url('/brand/crest-760.webp');
+  mask-image: url('/brand/crest-760.webp');
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  mix-blend-mode: screen;
+  opacity: 0.9;
+}
+
+.intro.is-brand .intro__sheen {
+  animation: intro-sheen 2.6s var(--ease-in-out) 0.55s both;
+}
+
+.intro__tagline {
+  max-width: 860px;
+  color: #dce7f7;
+  font-family: var(--font-display);
+  font-size: clamp(0.68rem, 1.12vw, 0.94rem);
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  line-height: 1.9;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.intro__tagline span {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(12px);
+  filter: blur(5px);
+}
+
+.intro.is-tagline .intro__tagline span {
+  animation: intro-word-in 0.9s var(--ease-out) var(--word-delay, 0ms) both;
+}
+
+.intro__tagline span:last-child {
+  color: var(--cyan-soft);
+  text-shadow: 0 0 26px rgba(0, 217, 255, 0.28);
+}
+
+/* HUD ----------------------------------------------------------------------- */
+
+.intro__hud {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.intro__topline {
+  position: absolute;
+  top: clamp(16px, 2.6vw, 30px);
+  right: clamp(16px, 2.6vw, 30px);
+  left: clamp(16px, 2.6vw, 30px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.intro__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(200, 212, 230, 0.58);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  opacity: 0;
+  animation: intro-hud-in 0.9s var(--ease-out) 0.7s both;
+}
+
+.intro__label-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 10px rgba(0, 217, 255, 0.8);
+  animation: intro-dot 2.4s ease-in-out infinite;
+}
+
+.intro__skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid rgba(210, 229, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(5, 10, 20, 0.55);
+  color: #dbe6f5;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(12px);
+  transition:
+    border-color 0.3s ease,
+    color 0.3s ease,
+    background-color 0.3s ease;
+  opacity: 0;
+  animation: intro-hud-in 0.9s var(--ease-out) 1.2s both;
+}
+
+.intro__skip:hover {
+  border-color: rgba(0, 217, 255, 0.5);
+  color: var(--ice);
+  background: rgba(8, 18, 34, 0.75);
+}
+
+.intro__skip:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.intro__skip .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.intro__bottomline {
+  position: absolute;
+  right: clamp(16px, 2.6vw, 30px);
+  bottom: clamp(26px, 4vw, 42px);
+  left: clamp(16px, 2.6vw, 30px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.intro__loader,
+.intro__caption,
+.intro__time {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.intro__loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(220, 231, 247, 0.72);
+  transition: opacity 0.4s ease, visibility 0.4s ease;
+}
+
+.intro__loader::after {
+  content: '';
+  width: 26px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--cyan), transparent);
+  animation: intro-loader-pulse 1.4s ease-in-out infinite;
+}
+
+.intro.is-ready .intro__loader {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.intro__caption {
+  position: absolute;
+  left: clamp(16px, 2.6vw, 30px);
+  bottom: clamp(26px, 4vw, 42px);
+  color: rgba(200, 212, 230, 0.6);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.6s ease, transform 0.6s var(--ease-out);
+}
+
+.intro__caption.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.intro__time {
+  color: rgba(126, 234, 255, 0.7);
+}
+
+.intro__progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: rgba(210, 229, 255, 0.08);
+}
+
+.intro__progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #006bff, #00d9ff 62%, #dffaff);
+  transform: scaleX(var(--intro-progress, 0));
+  transform-origin: 0 50%;
+  box-shadow: 0 0 16px rgba(0, 217, 255, 0.55);
+}
+
+/* Exit ---------------------------------------------------------------------- */
+
+.intro.is-leaving {
+  opacity: 0;
+  transition: opacity 0.85s var(--ease-out);
+  pointer-events: none;
+}
+
+.intro.is-leaving .intro__brand {
+  transform: scale(1.035);
+  filter: blur(6px);
+  transition:
+    transform 1.1s var(--ease-out),
+    filter 1.1s var(--ease-out);
+}
+
+/* Keyframes ----------------------------------------------------------------- */
+
+@keyframes intro-hud-in {
+  from {
+    opacity: 0;
+    transform: translateY(-7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes intro-loader-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scaleX(0.6);
+    transform-origin: 0 50%;
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1);
+    transform-origin: 0 50%;
+  }
+}
+
+@keyframes intro-dot {
+  0%,
+  100% {
+    opacity: 0.45;
+    box-shadow: 0 0 6px rgba(0, 217, 255, 0.35);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 14px rgba(0, 217, 255, 0.9);
+  }
+}
+
+@keyframes intro-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes intro-sheen {
+  0% {
+    background-position: 160% 0;
+  }
+  100% {
+    background-position: -60% 0;
+  }
+}
+
+@keyframes intro-flash {
+  0% {
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .intro__brand {
+    gap: 26px;
+    padding: 12vh 7vw 14vh;
+  }
+
+  .intro__crest-wrap {
+    width: min(82vw, 420px, 60vh);
+  }
+
+  .intro__tagline {
+    font-size: 0.64rem;
+    letter-spacing: 0.24em;
+    line-height: 2.05;
+  }
+
+  .intro__label {
+    font-size: 8px;
+    letter-spacing: 0.18em;
+  }
+
+  .intro__skip {
+    min-height: 38px;
+    padding: 0 12px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .intro__caption {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.intro-pending .intro {
+    display: none;
+  }
+
+  html.intro-pending body {
+    overflow: auto;
+  }
+
+  html.intro-pending .hero__line-inner,
+  html.intro-pending .hero__eyebrow,
+  html.intro-pending .hero__text,
+  html.intro-pending .hero__actions,
+  html.intro-pending .hero__meta,
+  html.intro-pending .hero__scroll {
+    animation-play-state: running;
+  }
+}
