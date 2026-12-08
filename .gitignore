@@ -6,3 +6,6 @@ Thumbs.db
 .playwright-mcp/
 brand-check/
 *.log
+
+.vercel
+.env*
