@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from './utils.js';
+import { debounce, prefersReducedMotion } from './utils.js';
 
 const SESSION_KEY = 'sousadev:intro:v1';
 
@@ -118,7 +118,31 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) return null;
 
-  const dprCap = lowPower ? 1.25 : 2;
+  // Quality tiers: index 0 is the sharpest. The intro controller lowers the
+  // tier when frames are slow, trading a little resolution for smoothness.
+  const dprCaps = lowPower ? [1.25, 1, 0.8] : [1.75, 1.25, 1];
+  const qualityScales = [1, 0.7, 0.45];
+  let quality = 0;
+  let qualityScale = qualityScales[quality];
+
+  const gradientStore = new Map();
+  const glowCache = new Map();
+  const textWidthCache = new Map();
+  let scanPattern = null;
+
+  function gradient(key, create) {
+    let value = gradientStore.get(key);
+    if (!value) {
+      value = create();
+      gradientStore.set(key, value);
+    }
+    return value;
+  }
+
+  function scaledLength(length) {
+    return Math.max(1, Math.round(length * qualityScale));
+  }
+
   const maxParticles = lowPower ? 420 : 980;
   const maxStream = lowPower ? 90 : 220;
 
@@ -246,9 +270,11 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
   }
 
   function resize() {
+    // A canvas resize resets the 2D state; patterns are rebuilt lazily.
+    scanPattern = null;
     width = window.innerWidth;
     height = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    dpr = Math.min(window.devicePixelRatio || 1, dprCaps[quality]);
 
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
@@ -283,12 +309,41 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.closePath();
   }
 
+  function normalizeGlowColor(color) {
+    const match = /^rgba?\(([^)]+)\)$/.exec(color.trim());
+    if (!match) return color;
+    const parts = match[1].split(',').map((part) => part.trim());
+    if (parts.length < 4) return color;
+    const alpha = Math.round(Number(parts[3]) * 20) / 20;
+    return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
+  }
+
+  // Radial gradients are expensive to build every frame, so each glow is
+  // rendered once into a sprite and reused. Large glows are cached at half
+  // resolution: they are soft gradients, so the difference is invisible.
   function glow(x, y, radius, color) {
-    const gradient = context.createRadialGradient(x, y, 0, x, y, Math.max(1, radius));
-    gradient.addColorStop(0, color);
-    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    context.fillStyle = gradient;
-    context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    const r = Math.max(1, Math.round(radius));
+    const key = `${r}|${normalizeGlowColor(color)}`;
+    let sprite = glowCache.get(key);
+
+    if (!sprite) {
+      if (glowCache.size > 160) glowCache.clear();
+      const resolution = r > 240 ? 0.5 : 1;
+      const size = Math.max(2, Math.round(r * 2 * resolution));
+      sprite = document.createElement('canvas');
+      sprite.width = size;
+      sprite.height = size;
+      const brush = sprite.getContext('2d');
+      const center = size / 2;
+      const gradient = brush.createRadialGradient(center, center, 0, center, center, center);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      brush.fillStyle = gradient;
+      brush.fillRect(0, 0, size, size);
+      glowCache.set(key, sprite);
+    }
+
+    context.drawImage(sprite, x - r, y - r, r * 2, r * 2);
   }
 
   function spriteAt(sprite, x, y, size, alpha) {
@@ -298,22 +353,26 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
   }
 
   function paintBackdrop(top, bottom) {
-    const gradient = context.createLinearGradient(0, 0, 0, VH);
-    gradient.addColorStop(0, top);
-    gradient.addColorStop(0.58, bottom);
-    gradient.addColorStop(1, '#03050a');
-    context.fillStyle = gradient;
+    context.fillStyle = gradient(`backdrop-${top}-${bottom}`, () => {
+      const backdrop = context.createLinearGradient(0, 0, 0, VH);
+      backdrop.addColorStop(0, top);
+      backdrop.addColorStop(0.58, bottom);
+      backdrop.addColorStop(1, '#03050a');
+      return backdrop;
+    });
     context.fillRect(0, 0, VW, VH);
   }
 
   function drawBokeh(t, salt) {
     context.save();
     context.globalCompositeOperation = 'lighter';
-    bokeh.forEach((item) => {
+    const count = scaledLength(bokeh.length);
+    for (let index = 0; index < count; index += 1) {
+      const item = bokeh[index];
       const x = item.x + Math.sin(t * item.speed + item.phase) * 16;
       const y = item.y + Math.cos(t * item.speed * 0.8 + item.phase) * 10;
       spriteAt(item.sprite, x, y, item.size * 2.1, item.alpha);
-    });
+    }
     context.restore();
   }
 
@@ -343,10 +402,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
   }
 
   function drawDesk() {
-    const gradient = context.createLinearGradient(0, 620, 0, 790);
-    gradient.addColorStop(0, '#0a1220');
-    gradient.addColorStop(0.16, '#070c15');
-    gradient.addColorStop(1, '#04070d');
+    const deskGradient = gradient('desk', () => {
+      const value = context.createLinearGradient(0, 620, 0, 790);
+      value.addColorStop(0, '#0a1220');
+      value.addColorStop(0.16, '#070c15');
+      value.addColorStop(1, '#04070d');
+      return value;
+    });
 
     context.beginPath();
     context.moveTo(210, 636);
@@ -354,7 +416,7 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.lineTo(1510, 800);
     context.lineTo(90, 800);
     context.closePath();
-    context.fillStyle = gradient;
+    context.fillStyle = deskGradient;
     context.fill();
 
     context.beginPath();
@@ -403,10 +465,12 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     const innerH = h - innerY * 2;
 
     roundRect(innerX, innerY, innerW, innerH, 4);
-    const screen = context.createLinearGradient(0, innerY, 0, innerY + innerH);
-    screen.addColorStop(0, '#03101d');
-    screen.addColorStop(1, '#020710');
-    context.fillStyle = screen;
+    context.fillStyle = gradient(`monitor-screen-${innerY}-${innerH}`, () => {
+      const value = context.createLinearGradient(0, innerY, 0, innerY + innerH);
+      value.addColorStop(0, '#03101d');
+      value.addColorStop(1, '#020710');
+      return value;
+    });
     context.fill();
 
     context.save();
@@ -575,7 +639,9 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
   function drawDust(t) {
     context.save();
     context.globalCompositeOperation = 'lighter';
-    dust.forEach((item, index) => {
+    const count = scaledLength(dust.length);
+    for (let index = 0; index < count; index += 1) {
+      const item = dust[index];
       const x = item.x + Math.sin(t * 0.0004 + item.phase) * item.drift;
       const y = item.y - ((t * 0.012 + index * 9) % 70);
       context.globalAlpha = item.alpha * (0.6 + 0.4 * Math.sin(t * 0.001 + item.phase));
@@ -583,18 +649,20 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
       context.beginPath();
       context.arc(x, y, item.size, 0, Math.PI * 2);
       context.fill();
-    });
+    }
     context.restore();
   }
 
   /* Scene 2 — hands typing ------------------------------------------------ */
 
   function drawKeyboard(t) {
-    const room = context.createLinearGradient(0, 0, 0, VH);
-    room.addColorStop(0, '#04070d');
-    room.addColorStop(0.5, '#050c17');
-    room.addColorStop(1, '#020409');
-    context.fillStyle = room;
+    context.fillStyle = gradient('kb-room', () => {
+      const room = context.createLinearGradient(0, 0, 0, VH);
+      room.addColorStop(0, '#04070d');
+      room.addColorStop(0.5, '#050c17');
+      room.addColorStop(1, '#020409');
+      return room;
+    });
     context.fillRect(0, 0, VW, VH);
 
     // luz difusa da tela fora de foco
@@ -611,22 +679,26 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.restore();
 
     // superfície da mesa
-    const desk = context.createLinearGradient(0, 390, 0, VH);
-    desk.addColorStop(0, '#07111d');
-    desk.addColorStop(0.35, '#050b14');
-    desk.addColorStop(1, '#020409');
-    context.fillStyle = desk;
+    context.fillStyle = gradient('kb-desk', () => {
+      const desk = context.createLinearGradient(0, 390, 0, VH);
+      desk.addColorStop(0, '#07111d');
+      desk.addColorStop(0.35, '#050b14');
+      desk.addColorStop(1, '#020409');
+      return desk;
+    });
     context.fillRect(0, 390, VW, VH - 390);
 
     glow(800, 760, 620, 'rgba(0, 217, 255, 0.07)');
 
     // corpo do teclado
-    const body = context.createLinearGradient(0, 452, 0, 980);
-    body.addColorStop(0, '#0b1626');
-    body.addColorStop(0.5, '#070f1b');
-    body.addColorStop(1, '#03070d');
     roundRect(330, 452, 940, 560, 38);
-    context.fillStyle = body;
+    context.fillStyle = gradient('kb-body', () => {
+      const body = context.createLinearGradient(0, 452, 0, 980);
+      body.addColorStop(0, '#0b1626');
+      body.addColorStop(0.5, '#070f1b');
+      body.addColorStop(1, '#03070d');
+      return body;
+    });
     context.fill();
     context.strokeStyle = 'rgba(0, 217, 255, 0.24)';
     context.lineWidth = 1.6;
@@ -646,19 +718,24 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     const cellH = 60;
 
     for (let row = 0; row < rows; row += 1) {
-      const rowGlow = context.createLinearGradient(startX, 0, startX + 824, 0);
-      rowGlow.addColorStop(0, 'rgba(0, 107, 255, 0)');
-      rowGlow.addColorStop(0.2, 'rgba(0, 217, 255, 0.12)');
-      rowGlow.addColorStop(0.8, 'rgba(0, 217, 255, 0.12)');
-      rowGlow.addColorStop(1, 'rgba(0, 107, 255, 0)');
-      context.fillStyle = rowGlow;
+      context.fillStyle = gradient(`kb-row-${row}`, () => {
+        const rowGlow = context.createLinearGradient(startX, 0, startX + 824, 0);
+        rowGlow.addColorStop(0, 'rgba(0, 107, 255, 0)');
+        rowGlow.addColorStop(0.2, 'rgba(0, 217, 255, 0.12)');
+        rowGlow.addColorStop(0.8, 'rgba(0, 217, 255, 0.12)');
+        rowGlow.addColorStop(1, 'rgba(0, 107, 255, 0)');
+        return rowGlow;
+      });
       context.fillRect(startX, startY + row * cellH + 49, 824, 2);
 
       const rowY = startY + row * cellH;
-      const keycap = context.createLinearGradient(0, rowY, 0, rowY + 47);
-      keycap.addColorStop(0, '#142440');
-      keycap.addColorStop(0.45, '#0d1a2e');
-      keycap.addColorStop(1, '#091322');
+      const keycap = gradient(`kb-key-${row}`, () => {
+        const cap = context.createLinearGradient(0, rowY, 0, rowY + 47);
+        cap.addColorStop(0, '#142440');
+        cap.addColorStop(0.45, '#0d1a2e');
+        cap.addColorStop(1, '#091322');
+        return cap;
+      });
 
       for (let col = 0; col < cols; col += 1) {
         const phase = (row * cols + col) * 0.63;
@@ -678,11 +755,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     }
 
     // brilho de reflexo sobre o teclado
-    const sheen = context.createLinearGradient(240, 460, 1180, 900);
-    sheen.addColorStop(0, 'rgba(210, 240, 255, 0.05)');
-    sheen.addColorStop(0.42, 'rgba(210, 240, 255, 0.012)');
-    sheen.addColorStop(1, 'rgba(0, 217, 255, 0)');
-    context.fillStyle = sheen;
+    context.fillStyle = gradient('kb-sheen', () => {
+      const sheen = context.createLinearGradient(240, 460, 1180, 900);
+      sheen.addColorStop(0, 'rgba(210, 240, 255, 0.05)');
+      sheen.addColorStop(0.42, 'rgba(210, 240, 255, 0.012)');
+      sheen.addColorStop(1, 'rgba(0, 217, 255, 0)');
+      return sheen;
+    });
     roundRect(330, 452, 940, 560, 38);
     context.fill();
   }
@@ -701,10 +780,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     ];
 
     // antebraço saindo do enquadramento
-    const arm = context.createLinearGradient(0, 30, 0, 340);
-    arm.addColorStop(0, '#0d1a2c');
-    arm.addColorStop(0.5, '#081120');
-    arm.addColorStop(1, '#03060b');
+    const arm = gradient('hand-arm', () => {
+      const value = context.createLinearGradient(0, 30, 0, 340);
+      value.addColorStop(0, '#0d1a2c');
+      value.addColorStop(0.5, '#081120');
+      value.addColorStop(1, '#03060b');
+      return value;
+    });
     context.beginPath();
     context.moveTo(-62, 40);
     context.bezierCurveTo(-80, 140, -58, 240, -44, 350);
@@ -722,10 +804,12 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.stroke();
 
     // sombra sob a mão
-    const shadow = context.createRadialGradient(0, 40, 20, 0, 40, 200);
-    shadow.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
-    shadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    context.fillStyle = shadow;
+    context.fillStyle = gradient('hand-shadow', () => {
+      const shadow = context.createRadialGradient(0, 40, 20, 0, 40, 200);
+      shadow.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+      shadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return shadow;
+    });
     context.fillRect(-210, -170, 420, 460);
 
     // dedos
@@ -736,10 +820,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
       const midX = finger.x + finger.bend * 0.55;
       const midY = -finger.len * 0.52;
 
-      const skin = context.createLinearGradient(0, -finger.len - 10, 0, 20);
-      skin.addColorStop(0, '#152743');
-      skin.addColorStop(0.55, '#0c1728');
-      skin.addColorStop(1, '#060c16');
+      const skin = gradient(`hand-skin-${index}`, () => {
+        const value = context.createLinearGradient(0, -finger.len - 10, 0, 20);
+        value.addColorStop(0, '#152743');
+        value.addColorStop(0.55, '#0c1728');
+        value.addColorStop(1, '#060c16');
+        return value;
+      });
 
       context.strokeStyle = skin;
       context.lineCap = 'round';
@@ -791,10 +878,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.stroke();
 
     // palma
-    const palm = context.createLinearGradient(0, -42, 0, 90);
-    palm.addColorStop(0, '#152743');
-    palm.addColorStop(0.5, '#0d1929');
-    palm.addColorStop(1, '#060c16');
+    const palm = gradient('hand-palm', () => {
+      const value = context.createLinearGradient(0, -42, 0, 90);
+      value.addColorStop(0, '#152743');
+      value.addColorStop(0.5, '#0d1929');
+      value.addColorStop(1, '#060c16');
+      return value;
+    });
     context.beginPath();
     context.moveTo(-64, -8);
     context.bezierCurveTo(-70, 20, -60, 56, -36, 74);
@@ -831,10 +921,12 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.save();
     context.globalCompositeOperation = 'source-over';
 
-    const shadow = context.createRadialGradient(800, 800, 60, 800, 800, 470);
-    shadow.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
-    shadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    context.fillStyle = shadow;
+    context.fillStyle = gradient('hands-shadow', () => {
+      const shadow = context.createRadialGradient(800, 800, 60, 800, 800, 470);
+      shadow.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+      shadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return shadow;
+    });
     context.fillRect(300, 480, 1000, 420);
 
     drawHand(590, 752, -1, t);
@@ -844,13 +936,27 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
 
   /* Scene 3 — code on screen ----------------------------------------------- */
 
+  function textWidth(font, text) {
+    let widths = textWidthCache.get(font);
+    if (!widths) {
+      widths = new Map();
+      textWidthCache.set(font, widths);
+    }
+    let width = widths.get(text);
+    if (width === undefined) {
+      width = context.measureText(text).width;
+      widths.set(text, width);
+    }
+    return width;
+  }
+
   function drawCodeText(x, y, line, font) {
     context.font = font;
     let cursor = x;
     for (const [text, token] of line) {
       context.fillStyle = CODE_COLORS[token] || CODE_COLORS.base;
       context.fillText(text, cursor, y);
-      cursor += context.measureText(text).width;
+      cursor += textWidth(font, text);
     }
   }
 
@@ -871,11 +977,13 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.stroke();
 
     roundRect(126, 96, 1348, 708, 8);
-    const screen = context.createLinearGradient(0, 96, 0, 804);
-    screen.addColorStop(0, '#040d18');
-    screen.addColorStop(0.5, '#030911');
-    screen.addColorStop(1, '#02060d');
-    context.fillStyle = screen;
+    context.fillStyle = gradient('code-screen', () => {
+      const screen = context.createLinearGradient(0, 96, 0, 804);
+      screen.addColorStop(0, '#040d18');
+      screen.addColorStop(0.5, '#030911');
+      screen.addColorStop(1, '#02060d');
+      return screen;
+    });
     context.fill();
 
     context.save();
@@ -909,14 +1017,25 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     }
 
     // scanlines + glass reflection
-    context.fillStyle = 'rgba(0, 0, 0, 0.16)';
-    for (let y = 96; y < 804; y += 4) context.fillRect(126, y, 1348, 1);
+    if (!scanPattern) {
+      const tile = document.createElement('canvas');
+      tile.width = 1;
+      tile.height = 4;
+      const brush = tile.getContext('2d');
+      brush.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      brush.fillRect(0, 0, 1, 1);
+      scanPattern = context.createPattern(tile, 'repeat');
+    }
+    context.fillStyle = scanPattern;
+    context.fillRect(126, 96, 1348, 708);
 
-    const reflection = context.createLinearGradient(126, 96, 900, 804);
-    reflection.addColorStop(0, 'rgba(255, 255, 255, 0.045)');
-    reflection.addColorStop(0.35, 'rgba(255, 255, 255, 0.012)');
-    reflection.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    context.fillStyle = reflection;
+    context.fillStyle = gradient('code-reflection', () => {
+      const reflection = context.createLinearGradient(126, 96, 900, 804);
+      reflection.addColorStop(0, 'rgba(255, 255, 255, 0.045)');
+      reflection.addColorStop(0.35, 'rgba(255, 255, 255, 0.012)');
+      reflection.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      return reflection;
+    });
     context.fillRect(126, 96, 1348, 708);
 
     context.restore();
@@ -935,14 +1054,16 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     context.save();
     context.globalCompositeOperation = 'lighter';
 
-    stream.forEach((item, index) => {
+    const count = scaledLength(stream.length);
+    for (let index = 0; index < count; index += 1) {
+      const item = stream[index];
       const cycle = 2200;
       const local = ((t + item.offset) % cycle) / cycle;
       const x = item.x + Math.sin(local * Math.PI * 2 + index) * 90;
       const y = 900 - local * 980;
       const alpha = Math.sin(local * Math.PI) * item.alpha * (0.4 + progress * 0.6);
       spriteAt(item.sprite, x, y, item.size * 7, alpha);
-    });
+    }
 
     context.restore();
   }
@@ -1015,7 +1136,10 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     }
 
     if (fade > 0) {
-      for (const particle of logoParticles) {
+      // Keep at least 60% of the mark's particles so the logo stays readable.
+      const count = Math.max(Math.round(logoParticles.length * 0.6), scaledLength(logoParticles.length));
+      for (let index = 0; index < count; index += 1) {
+        const particle = logoParticles[index];
         const local = clamp((t - (6250 + particle.delay)) / 1250);
         if (local <= 0) continue;
 
@@ -1144,11 +1268,25 @@ function createRenderer(canvas, crestWrap, crestImage, { lowPower = false } = {}
     drawFormation(t);
   }
 
+  function setQuality(level) {
+    const next = Math.min(Math.max(level, 0), dprCaps.length - 1);
+    if (next === quality) return;
+    quality = next;
+    qualityScale = qualityScales[quality];
+    resize();
+  }
+
+  function getQuality() {
+    return quality;
+  }
+
   resize();
 
   return {
     render,
     resize,
+    setQuality,
+    getQuality,
   };
 }
 
@@ -1277,16 +1415,50 @@ export function initIntro() {
     }
   }
 
+  let lastRenderAt = 0;
+  let frameInterval = 1000 / 62;
+  let costTotal = 0;
+  let costSamples = 0;
+
+  function adaptQuality(cost) {
+    costTotal += cost;
+    costSamples += 1;
+    if (costSamples < 45) return;
+
+    const average = costTotal / costSamples;
+    costTotal = 0;
+    costSamples = 0;
+
+    if (average <= 20) return;
+
+    const current = renderer.getQuality();
+    if (current < 2) {
+      renderer.setQuality(current + 1);
+    } else if (frameInterval > 1000 / 34) {
+      frameInterval = 1000 / 32;
+    }
+  }
+
   function frame(now) {
     if (finished) return;
 
     if (pausedAt) {
       startTime += now - pausedAt;
       pausedAt = 0;
+      lastRenderAt = 0;
     }
 
+    // Cap the render rate: on 120 Hz screens the cinematic only needs ~60 fps.
+    if (lastRenderAt && now - lastRenderAt < frameInterval - 1.5) {
+      animationFrame = window.requestAnimationFrame(frame);
+      return;
+    }
+    lastRenderAt = now;
+
     const elapsed = now - startTime;
+    const before = performance.now();
     renderer.render(elapsed);
+    adaptQuality(performance.now() - before);
     updateHud(elapsed);
 
     if (elapsed >= TIMELINE.total) {
@@ -1353,12 +1525,15 @@ export function initIntro() {
   function onVisibilityChange() {
     if (document.hidden) {
       pausedAt = performance.now();
+      window.cancelAnimationFrame(animationFrame);
       return;
     }
 
     if (pausedAt) {
       startTime += performance.now() - pausedAt;
       pausedAt = 0;
+      lastRenderAt = 0;
+      if (!finished && renderer) animationFrame = window.requestAnimationFrame(frame);
     }
   }
 
@@ -1422,7 +1597,7 @@ export function initIntro() {
     })
     .catch(fail);
 
-  const onResize = () => renderer?.resize();
+  const onResize = debounce(() => renderer?.resize(), 160);
   window.addEventListener('resize', onResize, { passive: true });
   window.addEventListener('orientationchange', onResize, { passive: true });
 
